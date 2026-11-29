@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7f3">
+  <meta name="description" content="LEAN 45：为家庭哑铃训练设计的减脂增肌记录站。">
+  <title>LEAN 45 · 家庭减脂增肌系统</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=20261129-7">
+  <link rel="stylesheet" href="workspace.css?v=20261129-9">
+</head>
+<body>
+  <a class="skip-link" href="#app">跳到主要内容</a>
+  <aside class="workspace-rail">
+    <a class="brand" href="#overview" aria-label="LEAN 45 首页">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 14h6l-1 8 9-12h-6l1-8Z"/></svg>
+      </span>
+      <span class="brand-type">
+        <strong>LEAN 45</strong>
+        <small>居家训练日志</small>
+      </span>
+    </a>
+
+    <nav class="workspace-nav" id="workspace-nav" aria-label="主导航"></nav>
+    <div class="rail-equipment">
+      <strong>我的器械</strong>
+      <div class="rail-gear" id="rail-gear"></div>
+    </div>
+    <div class="rail-footer"><span></span>记录保存在本机</div>
+  </aside>
+  <header class="site-header workspace-header">
+    <a class="mobile-brand" href="#overview"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 2 5 14h6l-1 8 9-12h-6l1-8Z"/></svg></span> LEAN 45</a>
+    <div class="workspace-breadcrumb"><span>个人训练空间</span><span aria-hidden="true">/</span><strong id="page-crumb">今日总览</strong></div>
+    <div class="header-meta">
+      <span class="header-date" id="header-date"></span>
+      <span class="avatar" aria-label="本人">自</span>
+    </div>
+  </header>
+
+  <main id="app" tabindex="-1"></main>
+
+  <footer class="site-footer"><span class="footer-brand">LEAN 45</span><p>体脂秤读数用于观察趋势，不作为诊断。</p></footer>
+  <nav class="bottom-nav" id="bottom-nav" aria-label="移动端导航"></nav>
+
+  <div id="session-root"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+
+  <noscript>
+    <div class="noscript">这个网站需要启用 JavaScript 才能记录和展示数据。</div>
+  </noscript>
+
+  <script src="data.js?v=20261129-10"></script>
+  <script src="guide-library.js?v=20261129-9"></script>
+  <script src="starter.js?v=20261129-9"></script>
+  <script src="charts.js?v=20261129-7"></script>
+  <script src="app.js?v=20261129-10"></script>
+</body>
+</html>

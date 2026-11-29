@@ -1,0 +1,5 @@
+/.lean45-local.json
+/*.log
+/*.pid
+/preview-*.png
+/lean45-*.json
