@@ -1,0 +1,25 @@
+[Unit]
+Description=LEAN 45 private exercise log
+After=network.target
+
+[Service]
+Type=simple
+User=lean45
+Group=lean45
+WorkingDirectory=/opt/lean45
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+Environment=LEAN45_SYNC_FILE=/var/lib/lean45/.lean45-sync.json
+EnvironmentFile=/etc/lean45/server.env
+ExecStart=/usr/bin/node /opt/lean45/server.mjs
+Restart=on-failure
+StateDirectory=lean45
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

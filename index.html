@@ -4,11 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f6f7f3">
+  <!-- server-sync-mode -->
+  <!-- server-account -->
   <meta name="description" content="LEAN 45：为家庭哑铃训练设计的减脂增肌记录站。">
   <title>LEAN 45 · 家庭减脂增肌系统</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css?v=20261129-7">
-  <link rel="stylesheet" href="workspace.css?v=20261129-9">
+  <link rel="stylesheet" href="workspace.css?v=20261130-17">
 </head>
 <body>
   <a class="skip-link" href="#app">跳到主要内容</a>
@@ -28,14 +30,15 @@
       <strong>我的器械</strong>
       <div class="rail-gear" id="rail-gear"></div>
     </div>
-    <div class="rail-footer"><span></span>记录保存在本机</div>
+    <div class="rail-footer"><span></span><a href="#records" data-sync-status>记录保存在本机</a></div>
   </aside>
   <header class="site-header workspace-header">
     <a class="mobile-brand" href="#overview"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 2 5 14h6l-1 8 9-12h-6l1-8Z"/></svg></span> LEAN 45</a>
-    <div class="workspace-breadcrumb"><span>个人训练空间</span><span aria-hidden="true">/</span><strong id="page-crumb">今日总览</strong></div>
+    <div class="workspace-breadcrumb"><span>个人训练空间</span><span aria-hidden="true">/</span><strong id="page-crumb">今日训练</strong></div>
     <div class="header-meta">
       <span class="header-date" id="header-date"></span>
       <span class="avatar" aria-label="本人">自</span>
+      <!-- server-signout -->
     </div>
   </header>
 
@@ -56,6 +59,8 @@
   <script src="guide-library.js?v=20261129-9"></script>
   <script src="starter.js?v=20261129-9"></script>
   <script src="charts.js?v=20261129-7"></script>
-  <script src="app.js?v=20261129-10"></script>
+  <script src="sync.js?v=20261130-14"></script>
+  <script src="workout-board.js?v=20261130-16"></script>
+  <script src="app.js?v=20261130-16"></script>
 </body>
 </html>

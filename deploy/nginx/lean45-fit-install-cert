@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+source_dir=/etc/lean45-fit-letsencrypt/live/fit.vivatrip.cn
+state=/opt/viva/nginx/ssl/.lean45-fit
+umask 077
+previous=$(readlink "$state/tls" || true)
+if cmp -s "$source_dir/fullchain.pem" "$state/tls/fullchain.pem" &&
+   cmp -s "$source_dir/privkey.pem" "$state/tls/privkey.pem"; then
+    exit 0
+fi
+next=$(mktemp -d "$state/tls.XXXXXXXX")
+
+install -m 0600 "$source_dir/fullchain.pem" "$next/fullchain.pem"
+install -m 0600 "$source_dir/privkey.pem" "$next/privkey.pem"
+ln -s "${next##*/}" "$next.link"
+mv -Tf "$next.link" "$state/tls"
+if ! docker exec viva-nginx nginx -t || ! docker exec viva-nginx nginx -s reload; then
+    if [[ -n "$previous" ]]; then
+        ln -s "$previous" "$next.link"
+        mv -Tf "$next.link" "$state/tls"
+    else
+        unlink "$state/tls"
+    fi
+    exit 1
+fi
+if [[ "$previous" =~ ^tls\.[A-Za-z0-9]+$ ]]; then
+    rm -f -- "$state/$previous/fullchain.pem" "$state/$previous/privkey.pem"
+    rmdir -- "$state/$previous"
+fi

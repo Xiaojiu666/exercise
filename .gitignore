@@ -1,4 +1,10 @@
 /.lean45-local.json
+/.lean45-sync.json*
+/.lean45-accounts.sqlite*
+/.lean45-data/
+/.lean45-tailscale/
+/.env
+/.env.deploy
 /*.log
 /*.pid
 /preview-*.png

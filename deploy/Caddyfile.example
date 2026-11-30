@@ -1,0 +1,10 @@
+{$LEAN45_DOMAIN} {
+	basic_auth {
+		{$LEAN45_LOGIN} {$LEAN45_PASSWORD_HASH}
+	}
+
+	reverse_proxy 127.0.0.1:8787 {
+		header_up X-Lean45-Proxy-Key {$LEAN45_PROXY_KEY}
+		header_up -Authorization
+	}
+}

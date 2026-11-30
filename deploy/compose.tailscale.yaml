@@ -1,0 +1,21 @@
+services:
+  tailscale:
+    image: tailscale/tailscale@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+    network_mode: host
+    entrypoint: ["tailscaled"]
+    command:
+      - --tun=userspace-networking
+      - --socket=/var/lib/tailscale/tailscaled.sock
+      - --statedir=/var/lib/tailscale
+      - --port=0
+    volumes:
+      - type: bind
+        source: ${LEAN45_TAILSCALE_DIR:-./.lean45-tailscale}
+        target: /var/lib/tailscale
+        bind:
+          create_host_path: false
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 192m
+    restart: unless-stopped

@@ -6,16 +6,19 @@
 
   const DATA = window.LEAN_DATA;
   const STARTER = window.LEAN_STARTER;
+  const BOARD = window.LeanBoard;
+  const BOARD_ITEMS = BOARD.catalog(STARTER.guides);
   const PLAN = STARTER.plan;
   const DAY_ORDER = DATA.DAY_ORDER;
   const NAV = {
-    overview: ["今日总览", "home", "首页"],
+    overview: ["训练周计划", "home", "周计划"],
     training: ["每日训练", "dumbbell", "训练"],
     learn: ["动作教程", "book", "教程"],
     records: ["记录与打卡", "chart", "记录"],
     plan: ["每周计划", "calendar", "计划"],
     nutrition: ["饮食记录", "food", "饮食"]
   };
+  const PRIMARY_NAV = ["overview", "learn", "records"];
   const MUSCLE_LABELS = DATA.MUSCLE_LABELS || {};
   const VIDEO_LIBRARY = {
     "哑铃高脚杯深蹲": [
@@ -73,7 +76,13 @@
     bmi: { label: "BMI", unit: "", color: "#536c3e", step: 0.2, decimals: 1 },
     waist: { label: "腰围", unit: "cm", color: "#657140", step: 0.5, decimals: 1 }
   };
-  const STORAGE_KEY = "lean45.state.v1";
+  const LOCAL_SERVICE = window.location.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+  const CLOUD_SERVICE = window.location.protocol === "https:" && document.querySelector('meta[name="lean45-sync-mode"][content="cloud"]') !== null;
+  const EMAIL_LOGIN = CLOUD_SERVICE && document.querySelector('meta[name="lean45-auth-mode"][content="email"]') !== null;
+  const ACCOUNT_ID = EMAIL_LOGIN ? document.querySelector('meta[name="lean45-account"]')?.content : "";
+  const STORAGE_KEY = "lean45.state.v1" + (ACCOUNT_ID ? ".account." + ACCOUNT_ID : "");
+  const SYNC_BACKUP_KEY = "lean45.sync.backup.v1" + (ACCOUNT_ID ? ".account." + ACCOUNT_ID : "");
+  const SYNC_LOCATION = CLOUD_SERVICE ? "云端" : "本机";
   const DAY_CN = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
   const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
   const DAY_LONG = { mon: "周一", tue: "周二", wed: "周三", thu: "周四", fri: "周五", sat: "周六", sun: "周日" };
@@ -101,6 +110,9 @@
     x: '<path d="M6 6l12 12M18 6 6 18"/>',
     chevronDown: '<path d="m6 9 6 6 6-6"/>',
     chevronRight: '<path d="m9 6 6 6-6 6"/>',
+    chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+    gripVertical: '<circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/>',
+    arrowUp: '<path d="M12 19V5m-7 7 7-7 7 7"/>',
     info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>',
     scale: '<path d="M5 20h14M7 20V8a5 5 0 0 1 10 0v12"/><path d="M9 11h6"/>',
     trendUp: '<path d="M4 17 10 11l4 4 6-7"/><path d="M14 8h6v6"/>',
@@ -122,6 +134,11 @@
   const $$ = function (selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); };
 
   let state;
+  let hadSavedState = false;
+  let sync = null;
+  let syncBackup = null;
+  let syncStatus = LOCAL_SERVICE || CLOUD_SERVICE ? "pending" : "browser";
+  let formHasDraft = false;
   let chartMetric = "weight";
   let chartRange = "7";
   let selectedDay = DAY_KEYS[new Date().getDay()];
@@ -132,6 +149,8 @@
   let storageWarned = false;
   let learnFilter = "全部";
   let learnQuery = "";
+  let boardWeekOffset = 0, boardQuery = "", boardGroup = "", boardDrag = null, boardPending = null;
+  const BOARD_EDIT = "[data-board-field], [data-board-focus], #board-search";
 
   /* ---------------------------------------------------------
      utilities
@@ -263,7 +282,7 @@
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) {
-        if (window.location.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) {
+        if (LOCAL_SERVICE) {
           const response = await fetch("local-profile");
           if (response.status === 200 && (response.headers.get("content-type") || "").startsWith("application/json")) {
             return createDefaultState(await response.json());
@@ -273,20 +292,26 @@
       }
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.measurements) || !parsed.profile) return fallback;
-      const merged = Object.assign({}, fallback, parsed);
-      merged.profile = Object.assign({}, fallback.profile, parsed.profile);
-      merged.meta = Object.assign({}, fallback.meta, parsed.meta || {});
-      merged.workouts = Array.isArray(parsed.workouts) ? parsed.workouts : [];
-      if (merged.activeSession && merged.activeSession.date !== toISO(new Date())) {
-        merged.activeSession = null;
-      }
-      return merged;
+      hadSavedState = true;
+      return restoreState(parsed, fallback);
     } catch (error) {
       return fallback;
     }
   }
 
-  function saveState() {
+  function restoreState(saved, fallback = createDefaultState()) {
+    const merged = Object.assign({}, fallback, saved, { version: 1 });
+    merged.profile = Object.assign({}, fallback.profile, saved.profile);
+    merged.meta = Object.assign({}, fallback.meta, saved.meta);
+    merged.workouts = Array.isArray(saved.workouts) ? saved.workouts : [];
+    merged.learned = saved.learned || {};
+    merged.meals = saved.meals || {};
+    if (merged.activeSession && merged.activeSession.date !== toISO(new Date())) merged.activeSession = null;
+    return merged;
+  }
+
+  function persistState(syncMeta) {
+    if (syncMeta) state._sync = syncMeta;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (error) {
@@ -295,6 +320,49 @@
         toast("浏览器未允许本地存储，本次更改可能不会保留");
       }
     }
+  }
+
+  function saveState(trySync = true) {
+    if (sync) sync.changed(trySync);
+    else persistState();
+  }
+
+  function reportSync(status) {
+    if (EMAIL_LOGIN && (status === "signin" || status === "accountChanged")) {
+      window.location.replace(status === "signin" ? "/login" : "/");
+      return;
+    }
+    syncStatus = status;
+    const labels = {
+      browser: "仅保存在此浏览器",
+      pending: "等待" + SYNC_LOCATION + "同步",
+      empty: "暂无记录可同步",
+      synced: SYNC_LOCATION + "已同步",
+      offline: "同步暂不可用 · 已保留浏览器副本",
+      signin: "登录已过期 · 已保留浏览器副本",
+      conflict: "同步冲突 · 两份记录均已保留",
+      deferred: SYNC_LOCATION + "有更新 · 正在编辑"
+    };
+    $$("[data-sync-status]").forEach(function (element) {
+      element.dataset.syncStatus = status;
+      if (element.textContent !== labels[status]) element.textContent = labels[status];
+    });
+    $$("[data-sync-choice]").forEach(function (element) { element.hidden = status !== "conflict"; });
+    $$("[data-sync-backup]").forEach(function (element) { element.hidden = !syncBackup; });
+    $$("[data-sync-now]").forEach(function (element) { element.hidden = status === "conflict" || (EMAIL_LOGIN && status === "signin"); });
+    $$("[data-sync-login]").forEach(function (element) { element.hidden = status !== "signin"; });
+  }
+
+  function syncStrip() {
+    if (!sync) return "";
+    return '<section class="sync-strip" aria-label="' + SYNC_LOCATION + '同步">' +
+      '<span data-sync-status role="status"></span><div class="sync-buttons">' +
+      '<button type="button" class="btn ghost small" data-action="sync-now" data-sync-now>' + icon("refresh") + '立即同步</button>' +
+      '<button type="button" class="btn ghost small" data-action="sync-browser" data-sync-choice hidden>使用此浏览器记录</button>' +
+      '<button type="button" class="btn ghost small" data-action="sync-server" data-sync-choice hidden>使用' + SYNC_LOCATION + '同步记录</button>' +
+      '<button type="button" class="btn ghost small" data-action="sync-backup" data-sync-backup hidden>' + icon("download") + '导出冲突备份</button>' +
+      (EMAIL_LOGIN ? '<a class="btn ghost small" href="/login" data-sync-login hidden>重新登录</a>' : "") +
+      "</div></section>";
   }
 
   function measurementsAsc() {
@@ -332,12 +400,12 @@
 
   function workoutFor(date, dayKey) {
     return state.workouts.find(function (workout) {
-      return workout.date === date && (!dayKey || workout.dayKey === dayKey);
+      return BOARD.hasWorkout(workout) && workout.date === date && (!dayKey || workout.dayKey === dayKey);
     }) || null;
   }
 
   function latestWorkoutOn(date) {
-    return state.workouts.find(function (workout) { return workout.date === date; }) || null;
+    return workoutFor(date);
   }
 
   function recentWorkoutCount() {
@@ -346,7 +414,7 @@
     const seen = {};
     state.workouts.forEach(function (workout) {
       const date = parseISO(workout.date);
-      if (date >= start && date <= today && PLAN[workout.dayKey] && PLAN[workout.dayKey].type !== "恢复") {
+      if (date >= start && date <= today && BOARD.hasWorkout(workout) && (workout.board || (PLAN[workout.dayKey] && PLAN[workout.dayKey].type !== "恢复"))) {
         seen[workout.date] = true;
       }
     });
@@ -358,8 +426,8 @@
   }
 
   function sortedWorkouts() {
-    return state.workouts.slice().sort(function (a, b) {
-      return String(b.completedAt || b.date).localeCompare(String(a.completedAt || a.date));
+    return state.workouts.filter(BOARD.hasWorkout).sort(function (a, b) {
+      return String(b.date).localeCompare(String(a.date)) || String(b.completedAt || "").localeCompare(String(a.completedAt || ""));
     });
   }
 
@@ -728,6 +796,346 @@
       (pose[3] ? '<path class="pose-prop" d="' + pose[3] + '"/>' : "") + "</svg>";
   }
 
+  function boardDates() {
+    const now = new Date();
+    const monday = addDays(now, boardWeekOffset * 7 - (now.getDay() + 6) % 7);
+    return Array.from({ length: 7 }, (_, index) => toISO(addDays(monday, index)));
+  }
+
+  function boardEntry(date) {
+    return BOARD.forDate(state.workouts, date);
+  }
+
+  function boardExercises(date) {
+    return boardEntry(date)?.exercises || [];
+  }
+
+  function boardItem(slug) {
+    return BOARD_ITEMS.find((item) => item.slug === slug);
+  }
+
+  function boardGuideAction(item) {
+    return item?.guide ? '<button type="button" class="board-tool" title="看教程" aria-label="查看' +
+      esc(item.name) + '教程" data-action="open-guide" data-id="' + esc(item.guide) + '">' + icon("book") + '</button>' : '';
+  }
+
+  function boardCatalogMarkup() {
+    const list = BOARD.search(BOARD_ITEMS, boardQuery, true);
+    const custom = boardQuery.trim();
+    const sections = (boardGroup ? [boardGroup] : BOARD.groups).map(function (group) {
+      const items = list.filter((item) => item.group === group);
+      if (!items.length) return "";
+      return '<section class="board-group"><h3>' + esc(group) + ' <span>' + items.length + '</span></h3><div class="board-catalog-grid">' +
+        items.map(function (item) {
+          const guide = item.guide && STARTER.guides[item.guide];
+          const id = esc(item.slug);
+          return '<article class="board-pick" data-board-pick="' + id + '" draggable="true">' +
+            '<div class="board-thumb ' + (guide ? "tone-" + guide.tone : item.group === "胸部" ? "tone-mint" : "tone-lavender") +
+            '">' + (guide ? guideArt(guide, 1) : icon("dumbbell")) + '<span class="board-card-grip">' + icon("gripVertical") + '</span></div>' +
+            '<div class="board-pick-info"><strong>' + esc(item.name) + '</strong><div class="board-tools">' + boardGuideAction(item) +
+            '<button type="button" class="board-tool board-add" data-action="board-add" data-id="' + id +
+            '" title="加入日期" aria-label="安排' + esc(item.name) + '">' + icon("plus") + '</button></div></div></article>';
+        }).join("") + '</div></section>';
+    }).join("");
+    return (sections || '<p class="board-no-results">没找到匹配动作</p>') +
+      (custom && custom.length <= 48 && !list.some((item) => BOARD.sameName(item.name, custom)) ?
+        '<button type="button" class="board-link" data-action="board-custom">' + icon("plus") + '添加自定义「' + esc(custom) + '」</button>' : '');
+  }
+
+  function boardRowsMarkup(date) {
+    const exercises = boardExercises(date);
+    if (!exercises.length) return '<div class="board-empty">' + icon("plus") + '<span>暂无动作</span></div>';
+    return exercises.map(function (exercise, index) {
+      const name = esc(exercise.name);
+      const item = boardItem(exercise.slug) || BOARD_ITEMS.find((candidate) => BOARD.sameName(candidate.name, exercise.name));
+      const time = exercise.unit === "seconds";
+      const field = function (type, label, max) {
+        return '<label class="board-number"><input type="number" inputmode="numeric" min="1" max="' + max +
+          '" placeholder="–" aria-label="' + fmtShort(date) + ' ' + name + ' ' + label + '" data-board-field="' + type +
+          '" data-date="' + date + '" data-index="' + index +
+          '" value="' + (BOARD.number(exercise[type], max) || "") + '"><span>' + label + '</span></label>';
+      };
+      return '<article class="board-row" data-board-row="' + index + '">' +
+        '<div class="board-row-head"><span class="board-grip" draggable="true" data-board-grip="' + index + '" title="拖动排序" aria-hidden="true">' + icon("gripVertical") +
+        '</span><strong class="board-row-name">' + name + '</strong></div><div class="board-dose">' + field("sets", "组", 99) +
+        '<span aria-hidden="true">×</span>' + field("reps", time ? "秒" : "次", time ? 7200 : 999) + '</div><div class="board-row-tools">' +
+        boardGuideAction(item) + (index ? '<button type="button" class="board-tool" data-action="board-up" data-date="' + date +
+          '" data-index="' + index + '" title="上移" aria-label="上移' + name + '">' + icon("arrowUp") + '</button>' : '') +
+        '<button type="button" class="board-tool board-remove" data-action="board-remove" data-date="' + date + '" data-index="' + index +
+        '" title="移除" aria-label="移除' + name + '">' + icon("x") + '</button></div></article>';
+    }).join("");
+  }
+
+  function boardDayStats(date) {
+    const workout = boardEntry(date);
+    const exercises = boardExercises(date);
+    const counts = BOARD.summary(exercises);
+    return {
+      label: exercises.length + ' 项' + (counts.sets ? ' · ' + counts.sets + ' 组' : ''),
+      done: !!workout && BOARD.hasWorkout(workout),
+      future: date > toISO(new Date()),
+      canCheck: exercises.length > 0 && counts.actions === exercises.length
+    };
+  }
+
+  function boardDayStatus(date) {
+    const { label, done, future, canCheck } = boardDayStats(date);
+    return '<span data-board-count>' + label + '</span>' +
+      (future ? '<span class="board-planned">待训练</span>' :
+        done ? '<span class="board-checked">' + icon("check") + '已打卡</span>' :
+          '<button type="button" class="board-check" data-action="board-check" data-date="' + date +
+          '" aria-label="' + fmtShort(date) + ' 打卡"' + (canCheck ? '' : ' disabled title="填齐每个动作的组数和次数后可打卡"') + '>打卡</button>');
+  }
+
+  function weeklyBoardPage() {
+    const today = toISO(new Date());
+    const dates = boardDates();
+    return '<div class="board-head"><div><h1>' + (boardWeekOffset ? "训练周计划" : "本周计划") + '</h1><span class="board-range">' +
+      dates[0].slice(0, 4) + ' 年 ' + fmtShort(dates[0]) + ' – ' +
+      (dates[0].slice(0, 4) === dates[6].slice(0, 4) ? '' : dates[6].slice(0, 4) + ' 年 ') + fmtShort(dates[6]) + '</span></div>' +
+      '<div class="board-dates"><button type="button" class="board-tool" data-action="board-previous" title="上一周" aria-label="上一周">' + icon("chevronLeft") + '</button>' +
+      '<button type="button" class="board-week-reset" data-action="board-today"' + (boardWeekOffset ? '' : ' aria-current="date"') + '>本周</button>' +
+      '<button type="button" class="board-tool" data-action="board-next" title="下一周" aria-label="下一周">' + icon("chevronRight") + '</button></div></div>' +
+      '<div class="board-week-scroll" id="board-week-scroll" data-monday="' + dates[0] +
+      '" tabindex="0" role="region" aria-label="周一到周日训练计划"><div class="board-week">' +
+      dates.map(function (date) {
+        const day = DAY_CN[parseISO(date).getDay()];
+        return '<section class="board-day' + (date === today ? ' is-today' : '') + '" data-board-day="' + date + '" aria-labelledby="board-day-' + date + '">' +
+          '<div class="board-day-head"><h2 id="board-day-' + date + '">' + day + ' <time datetime="' + date + '">' + fmtShort(date) + '</time></h2>' +
+          (date === today ? '<span class="board-today-mark">今天</span>' : '') + '</div><input class="board-focus" id="board-focus-' + date +
+          '" data-board-focus data-date="' + date + '" aria-label="' + day + '训练部位" placeholder="训练部位" maxlength="32" value="' +
+          esc(boardEntry(date)?.boardFocus) + '"><div class="board-drop" id="board-drop-' + date + '">' + boardRowsMarkup(date) +
+          '</div><div class="board-day-status" id="board-status-' + date + '">' + boardDayStatus(date) + '</div></section>';
+      }).join("") + '</div></div><div class="board-foot"><span data-sync-status></span><span class="board-announcement" id="board-announcement" role="status"></span>' +
+      '<a href="#records">训练历史 ' + icon("arrowRight") + '</a></div>' +
+      '<section class="board-library" aria-labelledby="board-library-title"><div class="board-library-head"><h2 id="board-library-title">动作卡片 <span>' +
+      BOARD_ITEMS.length + '</span></h2><label class="board-search">' + icon("search") +
+      '<input id="board-search" type="search" aria-label="搜索动作" placeholder="搜索卧推、弯举、飞鸟…" maxlength="48" value="' + esc(boardQuery) + '"></label></div>' +
+      '<div class="board-filters" role="group" aria-label="动作分类">' + [""].concat(BOARD.groups).map(function (group) {
+        return '<button type="button" data-action="board-filter" data-group="' + esc(group) + '" aria-pressed="' +
+          (boardGroup === group) + '">' + (group || "全部") + '</button>';
+      }).join("") + '</div><div id="board-catalog">' + boardCatalogMarkup() + '</div></section>' +
+      '<div class="board-secondary"><a href="#plan">参考训练方案</a><a href="#training">跟练</a><a href="#nutrition">饮食记录</a></div>';
+  }
+
+  function commitBoard(date, exercises, changes = {}, trySync = true) {
+    const current = boardEntry(date);
+    const now = new Date().toISOString();
+    const index = current ? state.workouts.indexOf(current) : -1;
+    const entry = BOARD.update({ ...(current || {
+      id: "w-board-" + date, date, dayKey: DAY_KEYS[parseISO(date).getDay()],
+      planVersion: "starter", title: "自选训练", duration: null, manual: true, boardPlanned: true
+    }), ...changes }, exercises, now);
+    if (!exercises.length && !(entry.duration > 0 || entry.note || entry.boardFocus)) {
+      if (index === -1) return;
+      state.workouts.splice(index, 1);
+    }
+    else {
+      if (index === -1) state.workouts.unshift(entry);
+      else state.workouts[index] = entry;
+    }
+    saveState(trySync);
+    const status = document.getElementById("board-status-" + date);
+    if (status) {
+      const { label, done, future, canCheck } = boardDayStats(date);
+      const check = status.querySelector(".board-check");
+      const count = status.querySelector("[data-board-count]");
+      if (check && count && !done && !future) {
+        count.textContent = label;
+        check.disabled = !canCheck;
+        check.title = canCheck ? "标记训练完成" : "填齐每个动作的组数和次数后可打卡";
+      } else status.innerHTML = boardDayStatus(date);
+    }
+  }
+
+  function announceBoard(text) {
+    document.getElementById("board-announcement").textContent = text;
+  }
+
+  function redrawBoardDay(date) {
+    const drop = document.getElementById("board-drop-" + date);
+    const scrollTop = drop.scrollTop;
+    drop.innerHTML = boardRowsMarkup(date);
+    drop.scrollTop = scrollTop;
+  }
+
+  function addBoardExercise(date, item, before) {
+    if (!item || !boardDates().includes(date)) return false;
+    const exercises = boardExercises(date).slice();
+    if (BOARD.hasExercise(exercises, item)) {
+      announceBoard(fmtShort(date) + " 已有「" + item.name + "」");
+      return false;
+    }
+    const index = Number.isInteger(before) ? before : exercises.length;
+    exercises.splice(index, 0, {
+      name: item.name, ...(item.slug && { slug: item.slug }), unit: item.unit || "reps", sets: null, reps: null
+    });
+    commitBoard(date, exercises);
+    redrawBoardDay(date);
+    announceBoard("已加入 " + fmtShort(date) + " · " + item.name);
+    const drop = document.getElementById("board-drop-" + date);
+    const row = drop.querySelector('[data-board-row="' + index + '"]');
+    if (row) drop.scrollTop = Math.max(drop.scrollTop, row.offsetTop + row.offsetHeight - drop.clientHeight);
+    return true;
+  }
+
+  function moveBoardExercise(date, from, to) {
+    const exercises = boardExercises(date).slice();
+    if (!BOARD.move(exercises, from, to)) return false;
+    commitBoard(date, exercises);
+    redrawBoardDay(date);
+    return true;
+  }
+
+  function chooseBoardDate(item, opener) {
+    if (!item) return;
+    boardPending = item;
+    const today = toISO(new Date());
+    modalRoot.innerHTML = '<dialog class="guide-dialog starter-guide board-choose" aria-labelledby="board-choose-title">' +
+      '<form method="dialog"><button class="guide-close" aria-label="关闭日期选择">' + icon("x") + '</button></form>' +
+      '<h2 id="board-choose-title">安排日期</h2><p>' + esc(item.name) + '</p><div class="board-choices">' + boardDates().map(function (date) {
+        const exists = BOARD.hasExercise(boardExercises(date), item);
+        return '<button type="button" data-action="board-place" data-date="' + date + '"' + (exists ? ' disabled' : '') +
+          '><strong>' + DAY_CN[parseISO(date).getDay()] + ' · ' + fmtShort(date) + '</strong>' +
+          (exists || date === today ? '<small>' + (exists ? '已安排' : '今天') + '</small>' : '') + '</button>';
+      }).join("") + '</div></dialog>';
+    const dialog = modalRoot.querySelector("dialog");
+    dialog.addEventListener("close", function () {
+      boardPending = null;
+      modalRoot.innerHTML = "";
+      if (opener.isConnected) opener.focus({ preventScroll: true });
+    }, { once: true });
+    dialog.showModal();
+  }
+
+  function readBoardField(target, trySync = true) {
+    const date = target.dataset.date;
+    if (!boardDates().includes(date)) return;
+    const exercises = boardExercises(date).slice();
+    const index = Number(target.dataset.index);
+    const field = target.dataset.boardField;
+    if (!exercises[index] || !["sets", "reps"].includes(field)) return;
+    const value = BOARD.number(target.value, Number(target.max));
+    if ((target.value && value === null) || target.validity.badInput) {
+      target.value = exercises[index][field] ?? "";
+      if (trySync) toast("请输入 1 到 " + target.max + " 的整数");
+      return;
+    }
+    if (exercises[index][field] !== value) {
+      exercises[index] = Object.assign({}, exercises[index], { [field]: value });
+      commitBoard(date, exercises, {}, trySync);
+    }
+  }
+
+  function readBoardFocus(target, trySync = true) {
+    const date = target.dataset.date;
+    if (!boardDates().includes(date)) return;
+    const focus = target.value.trim().slice(0, 32);
+    target.value = focus;
+    if ((boardEntry(date)?.boardFocus || "") !== focus) commitBoard(date, boardExercises(date), { boardFocus: focus }, trySync);
+  }
+
+  function handleBoardAction(action, button) {
+    const date = button.dataset.date;
+    const index = Number(button.dataset.index);
+    if (action === "board-add") chooseBoardDate(boardItem(button.dataset.id), button);
+    else if (action === "board-custom") {
+      const name = boardQuery.trim();
+      if (name && name.length <= 48) chooseBoardDate({ name }, button);
+    } else if (action === "board-place") {
+      if (addBoardExercise(date, boardPending)) {
+        modalRoot.querySelector("dialog").close();
+        toast("已安排到 " + fmtShort(date));
+      }
+    } else if (action === "board-remove") {
+      if (!boardDates().includes(date)) return;
+      const exercises = boardExercises(date).slice();
+      if (!exercises[index]) return;
+      exercises.splice(index, 1);
+      commitBoard(date, exercises);
+      redrawBoardDay(date);
+      (document.getElementById("board-drop-" + date).querySelector('[data-action="board-remove"][data-index="' + Math.min(index, exercises.length - 1) + '"]') ||
+        document.getElementById("board-focus-" + date))?.focus({ preventScroll: true });
+    } else if (action === "board-up") {
+      if (boardDates().includes(date) && moveBoardExercise(date, index, index - 1)) {
+        const row = document.getElementById("board-drop-" + date).querySelector('[data-board-row="' + (index - 1) + '"]');
+        (row?.querySelector('[data-action="board-up"]') || row?.querySelector("input"))?.focus({ preventScroll: true });
+      }
+    } else if (action === "board-check") {
+      if (!boardDates().includes(date) || date > toISO(new Date())) return;
+      const exercises = boardExercises(date);
+      if (!exercises.length || !exercises.every(BOARD.logged)) return;
+      commitBoard(date, exercises, { boardPlanned: false });
+      announceBoard(fmtShort(date) + " 已打卡");
+      document.getElementById("board-focus-" + date)?.focus({ preventScroll: true });
+    } else if (action === "board-filter") {
+      boardGroup = button.dataset.group;
+      app.querySelectorAll('[data-action="board-filter"]').forEach((filter) =>
+        filter.setAttribute("aria-pressed", String(filter.dataset.group === boardGroup)));
+      document.getElementById("board-catalog").innerHTML = boardCatalogMarkup();
+    } else if (["board-today", "board-previous", "board-next"].includes(action)) {
+      boardWeekOffset = action === "board-today" ? 0 : boardWeekOffset + (action === "board-next" ? 1 : -1);
+      render({ preserveScroll: true });
+      app.querySelector('[data-action="' + action + '"]')?.focus({ preventScroll: true });
+    }
+  }
+
+  function bindBoardDrag() {
+    function clearTarget() {
+      app.querySelector(".board-insert-before")?.classList.remove("board-insert-before");
+      app.querySelector(".board-insert-after")?.classList.remove("board-insert-after");
+      app.querySelector(".board-day.is-drag-over")?.classList.remove("is-drag-over");
+    }
+    function reset() {
+      clearTarget();
+      boardDrag = null;
+      document.body.classList.remove("is-board-dragging");
+    }
+    function dropPoint(event, date) {
+      const row = event.target.closest("[data-board-row]");
+      if (!row) return { row: null, position: boardExercises(date).length };
+      const rect = row.getBoundingClientRect();
+      const after = event.clientY > rect.top + rect.height / 2;
+      return { row, after, position: Number(row.dataset.boardRow) + Number(after) };
+    }
+    app.addEventListener("dragstart", function (event) {
+      const grip = event.target.closest("[data-board-grip]");
+      const card = event.target.closest('[data-board-pick][draggable="true"]');
+      const date = grip && event.target.closest("[data-board-day]")?.dataset.boardDay;
+      if (!event.dataTransfer || (!date && !card)) return;
+      boardDrag = date ? { from: Number(grip.dataset.boardGrip), date } : { slug: card.dataset.boardPick };
+      event.dataTransfer.effectAllowed = grip ? "move" : "copy";
+      event.dataTransfer.setData("text/plain", "lean45-action");
+      document.body.classList.add("is-board-dragging");
+    });
+    app.addEventListener("dragover", function (event) {
+      const drop = event.target.closest("[data-board-day]");
+      const date = drop?.dataset.boardDay;
+      if (!boardDrag || !date || (boardDrag.date && boardDrag.date !== date)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = boardDrag.slug ? "copy" : "move";
+      clearTarget();
+      drop.classList.add("is-drag-over");
+      const point = dropPoint(event, date);
+      point.row?.classList.add(point.after ? "board-insert-after" : "board-insert-before");
+    });
+    app.addEventListener("dragleave", function (event) {
+      const drop = event.target.closest("[data-board-day]");
+      if (drop && (!(event.relatedTarget instanceof Node) || !drop.contains(event.relatedTarget))) clearTarget();
+    });
+    app.addEventListener("drop", function (event) {
+      const date = event.target.closest("[data-board-day]")?.dataset.boardDay;
+      if (!boardDrag || !date || (boardDrag.date && boardDrag.date !== date)) return;
+      event.preventDefault();
+      const drag = boardDrag, point = dropPoint(event, date);
+      reset();
+      if (!boardDates().includes(date)) return;
+      if (drag.slug) addBoardExercise(date, boardItem(drag.slug), point.position);
+      else moveBoardExercise(date, drag.from, point.position - Number(point.position > drag.from));
+    });
+    document.addEventListener("dragend", reset);
+  }
+
   function lessonCard(slug) {
     const guide = STARTER.guides[slug];
     return '<button class="lesson-item" type="button" data-action="open-guide" data-id="' + slug + '">' +
@@ -1079,7 +1487,9 @@
           "<h2>" + planTitle(todayPlan.name) + "</h2>" +
           '<div class="today-meta"><span>' + icon("clock") + todayPlan.duration + " 分钟</span><span>" + icon("flame") + todayPlan.kcal + " kcal</span><span>RPE " + esc(todayPlan.rpe) + "</span></div>" +
           '<ul class="today-preview">' + todayPreview + "</ul>" +
-          (todayDone ? '<div class="today-done">' + icon("check") + "今天已完成 · " + Math.round(todayDone.duration / 60) + " 分钟 · " + todayDone.sets + " 组</div>" : "") +
+          (todayDone ? '<div class="today-done">' + icon("check") + "今天已完成" +
+            (todayDone.duration > 0 ? " · " + Math.max(1, Math.round(todayDone.duration / 60)) + " 分钟" : "") +
+            (Number.isFinite(todayDone.sets) ? " · " + todayDone.sets + " 组" : "") + "</div>" : "") +
           '<button type="button" class="btn dark wide" data-action="start-session" data-day="' + todayPlan.key + '">' +
             icon("play") + todayButton + "</button>" +
         "</aside>" +
@@ -1339,7 +1749,7 @@
     const measureDates = {};
     state.measurements.forEach(function (m) { measureDates[m.date] = true; });
     const workoutDates = {};
-    state.workouts.forEach(function (w) { workoutDates[w.date] = true; });
+    state.workouts.filter(BOARD.hasWorkout).forEach(function (w) { workoutDates[w.date] = true; });
     const cells = [];
     for (let i = 0; i < leading; i += 1) cells.push('<span class="cal-day out"></span>');
     let workouts = 0;
@@ -1372,13 +1782,23 @@
     return '<section class="workout-card card">' +
       '<div class="history-head"><div><span class="eyebrow">SESSIONS</span><h2>训练记录</h2>' +
         '<p class="sub">完成训练后自动出现在这里，也可以按天回看。</p></div>' +
-        '<span class="pill">' + state.workouts.length + " 次</span></div>" +
+        '<span class="pill">' + state.workouts.filter(BOARD.hasWorkout).length + " 次</span></div>" +
       (workouts.length ? '<div class="workout-list">' + workouts.map(function (workout) {
         const plan = savedPlan(workout);
+        const exercises = Array.isArray(workout.exercises) ? workout.exercises.filter(BOARD.logged) : [];
+        const details = [
+          workout.duration > 0 ? Math.max(1, Math.round(workout.duration / 60)) + " 分钟" : "",
+          workout.note || ""
+        ].filter(Boolean).join(" · ");
         return '<div class="workout-item">' +
           '<span class="w-date"><strong>' + fmtShort(workout.date) + "</strong><span>" + DAY_CN[parseISO(workout.date).getDay()] + "</span></span>" +
-          '<div class="w-main"><strong>' + esc(plan.name) + "</strong><span>" + Math.max(1, Math.round(workout.duration / 60)) + " 分钟" + (workout.note ? " · " + esc(workout.note) : "") + "</span></div>" +
-          '<span class="w-meta">' + (workout.manual ? "手动补记" : '<strong>' + workout.sets + "</strong> / " + workout.totalSets + " 组") + "</span>" +
+          '<div class="w-main"><strong>' + esc(workout.title || plan.name) + "</strong>" +
+          (details ? "<span>" + esc(details) + "</span>" : "") +
+          (exercises.length ? '<details class="w-exercises"><summary>' + exercises.length + ' 个动作</summary><ul>' +
+            exercises.map(function (exercise) {
+              return "<li><span>" + esc(exercise.name) + "</span><span>" + esc(exercise.reps) + (exercise.unit === "seconds" ? " 秒" : " 次") + " × " + esc(exercise.sets) + " 组</span></li>";
+            }).join("") + "</ul></details>" : "") + "</div>" +
+          '<span class="w-meta">' + (exercises.length ? '<strong>' + esc(workout.sets) + '</strong> 组' : workout.manual ? "手动补记" : '<strong>' + workout.sets + "</strong> / " + workout.totalSets + " 组") + "</span>" +
           '<button type="button" class="row-del" aria-label="删除这次训练" data-action="delete-workout" data-id="' + esc(workout.id) + '">' + icon("trash") + "</button>" +
         "</div>";
       }).join("") + "</div>" : '<div class="empty-history">还没有训练记录。<br>去「训练」完成第一次，日历会自动点亮。</div>') +
@@ -1392,7 +1812,7 @@
     if (!latest) {
       return pageHeading("TRACKING", "记录与打卡", "先添加一条身体数据。",
         '<button class="btn ghost" data-action="quick-log" type="button">' + icon("check") + '补记训练</button><button class="btn ghost" type="button" data-action="export-data">' + icon("download") + "导出 JSON</button>") +
-        recordForm(null) + calendarCard() + workoutHistoryCard();
+        syncStrip() + recordForm(null) + calendarCard() + workoutHistoryCard();
     }
     const bmi = bmiFor(latest.weight);
     const dPrev = previous ? latest.weight - previous.weight : null;
@@ -1401,7 +1821,7 @@
 
     return pageHeading("TRACKING", "记录与打卡", "看几周的变化，不用纠结一次体脂秤读数。",
       '<button class="btn ghost" type="button" data-action="quick-log">' + icon("check") + '补记训练</button><button class="btn dark" type="button" data-action="scroll-form">' + icon("plus") + "记录体测</button>") +
-
+      syncStrip() +
       '<section class="summary-strip">' +
         '<article class="summary-card card"><span class="label">当前体重</span><div class="value">' + latest.weight.toFixed(2) + '<small>kg</small></div><div class="desc">较上次 <strong>' + (dPrev == null ? "—" : signed(dPrev, 2, "kg")) + "</strong></div></article>" +
         '<article class="summary-card card"><span class="label">体脂率</span><div class="value">' + nm(latest.bodyFat, 1) + '<small>%</small></div><div class="desc">体脂秤估算</div></article>' +
@@ -2063,22 +2483,23 @@
     }
   }
 
-  function exportData() {
+  function exportData(source = state, suffix = "") {
     const payload = {
       app: "LEAN 45",
       exportedAt: new Date().toISOString(),
-      profile: state.profile,
-      measurements: state.measurements,
-      workouts: state.workouts,
-      learned: state.learned,
-      meals: state.meals
+      profile: source.profile,
+      measurements: source.measurements,
+      workouts: source.workouts,
+      learned: source.learned,
+      meals: source.meals,
+      activeSession: source.activeSession
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     const today = new Date();
     anchor.href = url;
-    anchor.download = "lean45-" + today.getFullYear() + pad2(today.getMonth() + 1) + pad2(today.getDate()) + ".json";
+    anchor.download = "lean45-" + today.getFullYear() + pad2(today.getMonth() + 1) + pad2(today.getDate()) + suffix + ".json";
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -2147,6 +2568,7 @@
   }
 
   function resetForm() {
+    formHasDraft = false;
     const date = document.getElementById("record-date");
     const height = document.getElementById("measure-height");
     if (height) height.value = state.profile.height ?? "";
@@ -2270,6 +2692,10 @@
     if (!target) return;
     const action = target.getAttribute("data-action");
     if (!action) return;
+    if (action.startsWith("board-")) {
+      handleBoardAction(action, target);
+      return;
+    }
     if (action === "quick-log") {
       quickLog();
       return;
@@ -2384,6 +2810,25 @@
       exportData();
       return;
     }
+    if (action === "sync-now" && sync) {
+      void sync.run();
+      return;
+    }
+    if (action === "sync-backup" && syncBackup) {
+      exportData(syncBackup, "-conflict");
+      return;
+    }
+    if ((action === "sync-browser" || action === "sync-server") && sync) {
+      const keepBrowser = action === "sync-browser";
+      void confirmDialog({
+        title: keepBrowser ? "使用此浏览器的记录？" : "使用" + SYNC_LOCATION + "同步的记录？",
+        message: keepBrowser ? "将替换" + SYNC_LOCATION + "的同步副本，同时保留上一版。" : "将替换此浏览器的记录，并可从「导出冲突备份」取回当前版本。",
+        confirmText: "使用这份记录"
+      }).then(function (ok) {
+        if (ok) void sync.run(keepBrowser ? "browser" : "server");
+      });
+      return;
+    }
     if (action === "reset-demo") {
       resetDemo();
       return;
@@ -2419,18 +2864,29 @@
     const opts = options || {};
     const page = currentPage();
     const scrollY = window.scrollY;
+    const oldWeek = app.querySelector("#board-week-scroll");
     let markup = "";
-    if (page === "overview") markup = workspaceOverview();
+    if (page === "overview") markup = weeklyBoardPage();
     if (page === "training") markup = workspaceTraining();
     if (page === "learn") markup = learnPage();
     if (page === "records") markup = recordsPage();
     if (page === "plan") markup = workspacePlan();
     if (page === "nutrition") markup = workspaceNutrition();
     app.innerHTML = markup;
+    formHasDraft = false;
+    reportSync(syncStatus);
     updateChrome(page);
     document.body.setAttribute("data-page", page);
 
     window.requestAnimationFrame(function () {
+      const week = app.querySelector("#board-week-scroll");
+      if (week) {
+        if (oldWeek?.dataset.monday === week.dataset.monday) week.scrollLeft = oldWeek.scrollLeft;
+        else {
+          const today = week.querySelector(".board-day.is-today");
+          if (today) week.scrollLeft = today.getBoundingClientRect().left - week.getBoundingClientRect().left;
+        }
+      }
       if (opts.scrollTop) {
         window.scrollTo(0, 0);
       } else if (opts.preserveScroll) {
@@ -2453,10 +2909,36 @@
   }
 
   async function init() {
+    if (EMAIL_LOGIN && !/^[0-9a-f-]{36}$/.test(ACCOUNT_ID || "")) return;
     state = await loadState();
+    if ((LOCAL_SERVICE || CLOUD_SERVICE) && window.LeanSync) {
+      try { syncBackup = JSON.parse(window.localStorage.getItem(SYNC_BACKUP_KEY)); } catch {}
+      sync = window.LeanSync.create({
+        accountId: ACCOUNT_ID,
+        meta: state._sync,
+        hasSavedState: hadSavedState,
+        snapshot: function () {
+          const { _sync, ...snapshot } = state;
+          return snapshot;
+        },
+        hasRecords: function () { return state.measurements.length > 0 || state.workouts.length > 0; },
+        canApply: function () { return !boardDrag && !document.activeElement?.matches(BOARD_EDIT) &&
+          !formHasDraft && !modalRoot.firstChild && !sessionRoot.firstChild; },
+        persist: persistState,
+        apply: function (snapshot) {
+          state = restoreState(snapshot);
+          render({ preserveScroll: true });
+        },
+        backup: function (snapshot) {
+          window.localStorage.setItem(SYNC_BACKUP_KEY, JSON.stringify(snapshot));
+          syncBackup = snapshot;
+        },
+        report: reportSync
+      });
+    }
     selectedDay = todayKey();
     ["workspace-nav", "bottom-nav"].forEach(function (id, index) {
-      document.getElementById(id).innerHTML = Object.keys(NAV).map(function (route) {
+      document.getElementById(id).innerHTML = PRIMARY_NAV.map(function (route) {
         const item = NAV[route];
         return '<a href="#' + route + '" data-nav="' + route + '">' + icon(item[1]) + '<span>' + item[index === 0 ? 0 : 2] + '</span></a>';
       }).join("");
@@ -2472,7 +2954,13 @@
 
     document.addEventListener("click", handleAction);
     document.addEventListener("submit", handleSubmit);
+    bindBoardDrag();
     document.addEventListener("input", function (event) {
+      if (event.target.id === "board-search") {
+        boardQuery = event.target.value;
+        document.getElementById("board-catalog").innerHTML = boardCatalogMarkup();
+      }
+      if (event.target.closest("#measure-form, #meal-form")) formHasDraft = true;
       if (event.target && ["measure-weight", "measure-height"].includes(event.target.id)) {
         updateBmiPreview();
       }
@@ -2482,6 +2970,9 @@
       }
     });
     document.addEventListener("change", function (event) {
+      const target = event.target;
+      if (target.matches("[data-board-field]")) readBoardField(target);
+      if (target.matches("[data-board-focus]")) readBoardFocus(target);
       if (event.target.id === "meal-date") fillMeals(event.target.value);
       if (event.target.id === "record-date") fillMeasurement(event.target.value);
     });
@@ -2497,11 +2988,26 @@
     });
 
     window.addEventListener("beforeunload", function () {
+      if (document.activeElement?.matches("[data-board-field]")) readBoardField(document.activeElement, false);
+      if (document.activeElement?.matches("[data-board-focus]")) readBoardFocus(document.activeElement, false);
       if (state && state.activeSession) {
         state.activeSession.elapsedMs = sessionElapsed(state.activeSession) * 1000;
-        saveState();
+        saveState(false);
       }
     });
+    if (sync) {
+      const refreshSync = function () {
+        if (!document.hidden) void sync.run();
+      };
+      window.addEventListener("focus", refreshSync);
+      window.addEventListener("pageshow", function (event) { if (event.persisted) refreshSync(); });
+      document.addEventListener("visibilitychange", refreshSync);
+      app.addEventListener("focusout", function (event) {
+        if (syncStatus === "deferred" && event.target.matches(BOARD_EDIT)) window.setTimeout(refreshSync, 0);
+      });
+      window.setInterval(refreshSync, 20000);
+      void sync.run();
+    }
   }
 
   init();

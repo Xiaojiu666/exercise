@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew only the LEAN 45 HTTPS certificate
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/certbot renew --quiet --config-dir /etc/lean45-fit-letsencrypt --work-dir /var/lib/lean45-fit-letsencrypt --logs-dir /var/log/lean45-fit-letsencrypt --cert-name fit.vivatrip.cn --no-directory-hooks
+ExecStart=/usr/local/sbin/lean45-fit-install-cert

@@ -1,0 +1,12 @@
+[Unit]
+Description=Private LEAN 45 socket for the Nginx container
+
+[Socket]
+ListenStream=/opt/viva/nginx/ssl/.lean45-fit/proxy.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=101
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

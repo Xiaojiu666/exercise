@@ -1,0 +1,31 @@
+name: lean45
+
+services:
+  app:
+    build: .
+    image: lean45:local
+    network_mode: host
+    env_file:
+      - ${LEAN45_ENV_FILE:-.env.deploy}
+    environment:
+      HOST: 127.0.0.1
+      LEAN45_SYNC_FILE: /data/.lean45-sync.json
+    user: "${LEAN45_UID:-1000}:${LEAN45_GID:-1000}"
+    volumes:
+      - type: bind
+        source: ${LEAN45_DATA_DIR:-./.lean45-data}
+        target: /data
+        bind:
+          create_host_path: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 192m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "deploy/container-health.mjs"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+      start_period: 8s

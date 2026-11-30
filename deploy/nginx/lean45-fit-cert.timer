@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the LEAN 45 HTTPS certificate twice daily
+
+[Timer]
+OnCalendar=*-*-* 03,15:00:00
+RandomizedDelaySec=45m
+Persistent=yes
+
+[Install]
+WantedBy=timers.target
